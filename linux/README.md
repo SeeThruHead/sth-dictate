@@ -8,7 +8,7 @@ The Linux version of SthDictate: a small Rust service for dictation against your
 - Several recordings can be transcribing at once; they paste in the order you spoke them.
 - The service reads the hotkey straight from the kernel's input devices, so it needs no compositor binding and keeps working in fullscreen games. It rescans every 2 s, so a keyboard (or Toshy's virtual keyboard) that appears later is picked up.
 - Pin an app and dictation goes into it, then Enter, while you stay in another one (a game). Pin from the tray: the service shows a tray icon whose menu lists the open windows to pin to, Herdr, and Unpin, with the current state on top. `sth-dictate pin` pins the window in front from a script. A Herdr window (Herdr in kitty, or the Herdr app) gets the text in its focused pane through Herdr itself (`herdr agent prompt` or `send-text`, `hc send` for the app), so no window focus is touched. Any other app gets the clipboard and its paste keys plus Return through Hyprland's `send_shortcut` aimed at that window: Hyprland hands that window the keyboard for those two keys and gives it straight back, without switching windows. An X11 window is never typed into while another X11 app (a Wine game) is in front, since Hyprland would send the keys to the game. `pin on` with nothing pinned yet means Herdr: the focused pane of whichever Herdr window was used last. The pin is kept in `~/.local/state/sth-dictate/pin.json` across restarts.
-- State goes out on a Unix socket (`$XDG_RUNTIME_DIR/sth-dictate.sock`) as one JSON line per change: `{"state":"idle|recording|transcribing|streaming|unavailable","message":"...","pinned":false,"pinned_to":""}`. A client may write `pin on`, `pin off`, `pin toggle` or `pin to <target json>` to it. `sth-dictate watch` prints it and reconnects when the service restarts; the Omarchy bar module runs that.
+- State goes out on a Unix socket (`$XDG_RUNTIME_DIR/sth-dictate.sock`) as one JSON line per change: `{"state":"idle|recording|transcribing|streaming|unavailable","message":"...","pinned":false,"pinned_to":""}`. A client may write `pin on`, `pin off`, `pin toggle` or `pin to <target json>` to it, or `press` and `release`, which act exactly like the hotkey going down and coming up (for a controller daemon that wants hold-to-talk without faking keys). `sth-dictate watch` prints it and reconnects when the service restarts; the Omarchy bar module runs that.
 
 ## Commands
 
@@ -20,6 +20,8 @@ The Linux version of SthDictate: a small Rust service for dictation against your
     sth-dictate pin herdr pin Herdr: the focused pane of the Herdr used last
     sth-dictate pin off   stop pinning
     sth-dictate pin on    pin again, to the last pinned window or Herdr
+    sth-dictate press     the hotkey going down
+    sth-dictate release   the hotkey coming up
 
 ## Settings
 

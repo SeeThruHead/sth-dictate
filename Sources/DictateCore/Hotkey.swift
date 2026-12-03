@@ -49,6 +49,13 @@ public enum HotkeySignal: Equatable, Sendable {
     case interrupted
 }
 
+public enum Trigger: String, CaseIterable, Sendable {
+    case press
+    case release
+
+    public var notification: String { "com.sth.dictate.\(rawValue)" }
+}
+
 public struct HotkeyTracker: Equatable, Sendable {
     public let isDown: Bool
 
@@ -81,6 +88,10 @@ public struct HotkeyTracker: Equatable, Sendable {
         default:
             return (self, nil)
         }
+    }
+
+    public func trigger(_ trigger: Trigger) -> (HotkeyTracker, HotkeySignal?) {
+        transition(to: trigger == .press)
     }
 
     private func transition(to down: Bool) -> (HotkeyTracker, HotkeySignal?) {

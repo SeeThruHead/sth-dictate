@@ -22,6 +22,13 @@ func signals(_ events: [KeyEvent], hotkey: Hotkey) -> [HotkeySignal] {
     }.1
 }
 
+func triggered(_ triggers: [Trigger]) -> [HotkeySignal] {
+    triggers.reduce((HotkeyTracker(), [HotkeySignal]())) { acc, trigger in
+        let (tracker, signal) = acc.0.trigger(trigger)
+        return (tracker, acc.1 + (signal.map { [$0] } ?? []))
+    }.1
+}
+
 func play(_ actions: [Action], from start: Session = Session()) -> (Session, [Effect]) {
     actions.reduce((start, [Effect]())) { acc, action in
         let (next, effects) = reduce(acc.0, action)
@@ -145,6 +152,8 @@ let checks: [Check] = [
     check("very quiet audio is raised at most 20 times", close(louder([0.01]), [0.2])),
     check("a recording under 0.3 s is too short to send", tooShort(Array(repeating: 0, count: 4_000)) && !tooShort(Array(repeating: 0, count: 5_000))),
     check("silence is left alone", louder([0.0005, 0]) == [0.0005, 0]),
+    check("press and release from outside act as the hotkey, once each", triggered([.press, .press, .release, .release]) == [.pressed, .released]),
+    check("each trigger has its own notification", Trigger.allCases.map(\.notification) == ["com.sth.dictate.press", "com.sth.dictate.release"] && Trigger(rawValue: "press") == .press),
     check("hotkey names read naturally", hotkeyName(rightCmd, keyName: { _ in "?" }) == "Right ⌘" && hotkeyName(optionSpace, keyName: { _ in "Space" }) == "⌥Space"),
     check("the focused pane comes from herdr pane current", herdrPaneID(Data(#"{"id":"cli:pane:current","result":{"pane":{"focused":true,"pane_id":"wB:p1"}}}"#.utf8)) == "wB:p1" && herdrPaneID(Data(#"{"error":"no server"}"#.utf8)) == nil),
     check("an agent in the focused pane is prompted by name", herdrAgent(inPane: "wB:p1", agents: Data(#"{"result":{"agents":[{"name":"homelab","pane_id":"w1:p1"},{"name":"chief","pane_id":"wB:p1"}]}}"#.utf8)) == "chief"),

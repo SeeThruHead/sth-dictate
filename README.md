@@ -8,6 +8,7 @@ A tiny macOS menu bar app for dictation against your own Whisper server.
 - Settings: endpoint, optional model name, hotkey, a Test button, and a Permissions section with a Grant button for each permission.
 - Double tap the hotkey to stream: it keeps listening, and every pause sends what you said, then presses Return. Double tap again to stop. The menu bar icon turns blue while streaming and red while it hears you.
 - Pin (menu): pin the app in front, or Herdr, and dictation goes into it followed by Return while you stay in another app. A Herdr terminal or the Herdr app gets the text in its focused pane through Herdr itself (`herdr agent prompt`, `hc send`). Any other app gets ⌘V and Return posted straight to its process, without bringing it forward; a few apps ignore keys sent that way. Unpinned, it pastes at the cursor as before.
+- Another program can hold the hotkey for you (a controller button as hold-to-talk): post the distributed notifications `com.sth.dictate.press` and `com.sth.dictate.release` (deliver immediately), or run `sth-dictate press` and `sth-dictate release`. They act exactly like the hotkey going down and coming up, taps and double taps included.
 
 ## Install
 

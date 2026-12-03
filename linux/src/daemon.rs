@@ -13,6 +13,7 @@ use std::sync::mpsc::Sender;
 
 pub enum Input {
     Heard(Heard),
+    Trigger(hotkey::KeyState, f64),
     Listened(Listened),
     Transcribed(u64, Result<String, String>),
     Pin(PinChange),
@@ -53,6 +54,7 @@ impl Daemon {
         let next = match input {
             Input::Heard(Heard::Key(event)) => self.on_key(event, ports),
             Input::Heard(Heard::Devices(devices)) => Daemon { devices, ..self },
+            Input::Trigger(state, at) => self.on_key(hotkey::KeyEvent { code: ports.hotkey, state, at }, ports),
             Input::Listened(heard) => self.on_listened(heard, ports),
             Input::Transcribed(id, Ok(text)) => self.dispatch(Action::Transcribed(id, text), ports),
             Input::Transcribed(id, Err(message)) => self.dispatch(Action::TranscriptionFailed(id, message), ports),
@@ -395,6 +397,20 @@ mod tests {
             ]
         );
         assert_eq!(daemon.status("Right ⌘").state, Phase::Idle);
+    }
+
+    #[test]
+    fn press_and_release_from_outside_act_as_the_hotkey() {
+        let rig = rig(Ok(wav::silence(1.0)), Ok("hello there".into()), Ok(()));
+        let triggered = [
+            Input::Trigger(KeyState::Down, 1.0),
+            Input::Trigger(KeyState::Down, 1.5),
+            Input::Trigger(KeyState::Up, 2.0),
+        ]
+        .into_iter()
+        .fold(listening(&rig), |daemon, input| daemon.handle(input, &rig.ports));
+        deliver_transcript(triggered, &rig);
+        assert_eq!(rig.desktop.entries(), ["Start", "Stop", "paste:hello there"]);
     }
 
     #[test]

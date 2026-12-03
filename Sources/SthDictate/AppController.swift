@@ -56,6 +56,22 @@ final class AppController: NSObject, NSMenuDelegate {
         statusItem.menu = menu
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
         startKeyMonitor()
+        listenForTriggers()
+    }
+
+    private func listenForTriggers() {
+        Trigger.allCases.forEach { trigger in
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name(trigger.notification), object: nil, queue: .main) { [weak self] _ in
+                self?.triggered(trigger)
+            }
+        }
+    }
+
+    private func triggered(_ trigger: Trigger) {
+        guard listening, !capturingHotkey else { return }
+        let (next, signal) = tracker.trigger(trigger)
+        tracker = next
+        signal.map { dispatch(.hotkey($0, at: ProcessInfo.processInfo.systemUptime)) }
     }
 
     private let waitingForInputMonitoring = "Allow SthDictate in Privacy & Security › Input Monitoring"

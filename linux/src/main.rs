@@ -4,6 +4,7 @@ mod desktop;
 mod herdr;
 mod hotkey;
 mod pin;
+mod remote;
 mod session;
 mod settings;
 mod tray;
@@ -23,7 +24,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use transcription::{Transcriber, Whisper};
 
 const RECONNECT: Duration = Duration::from_secs(1);
@@ -42,6 +43,8 @@ usage:
   sth-dictate pin herdr pin Herdr: the focused pane of the Herdr you used last
   sth-dictate pin off   stop pinning; dictation pastes at the cursor again
   sth-dictate pin on    pin again, to the last pinned window or Herdr
+  sth-dictate press     the hotkey going down, for another program such as a controller daemon
+  sth-dictate release   the hotkey coming up
   sth-dictate --version
 
 settings: ~/.config/sth-dictate/settings.json (endpoint, model, hotkey, hotkey_label, microphone, sounds, delivery,
@@ -102,11 +105,28 @@ fn command_inbox(inbox: Sender<Input>) -> Sender<String> {
     std::thread::spawn(move || {
         from_socket
             .iter()
-            .filter_map(|line| pin::command(&line))
-            .take_while(|change| inbox.send(Input::Pin(change.clone())).is_ok())
+            .filter_map(|line| socket_input(&line))
+            .map(|input| inbox.send(input))
+            .take_while(Result::is_ok)
             .for_each(drop)
     });
     command
+}
+
+fn socket_input(line: &str) -> Option<Input> {
+    pin::command(line).map(Input::Pin).or_else(|| remote::command(line).map(|state| Input::Trigger(state, now())))
+}
+
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_secs_f64()).unwrap_or_default()
+}
+
+fn trigger(word: &str) -> Result<(), String> {
+    let line = remote::line(word)?;
+    UnixStream::connect(broadcast::socket_path())
+        .map_err(|_| "sth-dictate is not running".to_string())?
+        .write_all(line.as_bytes())
+        .map_err(|error| format!("Could not reach sth-dictate: {error}"))
 }
 
 fn stopped() -> String {
@@ -198,6 +218,7 @@ fn main() -> ExitCode {
         "status" => status(),
         "test" => settings().and_then(|settings| test(&settings)),
         "pin" => pin(&std::env::args().nth(2).unwrap_or_default()),
+        "press" | "release" => trigger(&command),
         "--version" => print_now(&format!("sth-dictate {}\n", env!("CARGO_PKG_VERSION"))),
         _ => Err(USAGE.into()),
     };
