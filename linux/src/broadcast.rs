@@ -60,7 +60,7 @@ impl Socket {
         std::thread::spawn(move || {
             listener.incoming().filter_map(Result::ok).for_each(|stream| {
                 let Ok(reader) = stream.try_clone() else { return };
-                let Some(arrival) = welcome(&accepting, stream) else { return };
+                let arrival = welcome(&accepting, stream);
                 hear_commands(reader, commands.clone(), accepting.clone(), arrival);
             });
         });
@@ -68,14 +68,16 @@ impl Socket {
     }
 }
 
-fn hear_commands(reader: UnixStream, commands: Sender<String>, listeners: Arc<Mutex<Listeners>>, arrival: u64) {
+fn hear_commands(reader: UnixStream, commands: Sender<String>, listeners: Arc<Mutex<Listeners>>, arrival: Option<u64>) {
     std::thread::spawn(move || {
         BufReader::new(reader)
             .lines()
             .map_while(Result::ok)
             .take_while(|line| commands.send(line.clone()).is_ok())
             .for_each(drop);
-        forget(&listeners, arrival);
+        if let Some(arrival) = arrival {
+            forget(&listeners, arrival);
+        }
     });
 }
 
@@ -158,6 +160,21 @@ mod tests {
         });
 
         assert!(settles_at(before), "{} open files before, {} after 20 clients came and went", before, open_files());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_client_that_writes_and_leaves_at_once_is_still_heard() {
+        let folder = std::env::temp_dir().join(format!("sth-dictate-hasty-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("socket");
+        let (commands, inbox) = channel();
+        let _socket = Socket::bind(&path, commands).unwrap();
+
+        (0..20).for_each(|_| UnixStream::connect(&path).unwrap().write_all(b"press\n").unwrap());
+
+        let heard: Vec<String> = (0..20).filter_map(|_| inbox.recv_timeout(Duration::from_secs(3)).ok()).collect();
+        assert_eq!(heard, vec!["press"; 20]);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
