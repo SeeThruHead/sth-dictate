@@ -24,6 +24,8 @@ final class AppController: NSObject, NSMenuDelegate {
     private let recorder = Recorder()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let serverLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private var answeredBy = AnsweredStore.load()
     private let microphoneMenu = NSMenu(title: "Microphone")
     private var settingsWindow: NSWindow?
     private var listening = false
@@ -34,6 +36,9 @@ final class AppController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
+        serverLine.isEnabled = false
+        serverLine.title = serverTitle
+        menu.addItem(serverLine)
         menu.addItem(.separator())
         copyLast.action = #selector(copyLastTranscript)
         copyLast.target = self
@@ -186,16 +191,31 @@ final class AppController: NSObject, NSMenuDelegate {
         try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         try? audio.write(to: cache.appendingPathComponent("last.wav"))
         let settings = settings
+        let answeredBy = answeredBy
         show(streamed ? streamingMessage : "Transcribing…")
         Task {
-            let result = await Transcriber.transcribe(audio, settings: settings)
+            let result = await Whisper.transcribe(audio, settings: settings, answeredLast: answeredBy)
             await MainActor.run {
                 switch result {
-                case let .success(text): self.dispatch(.transcribed(id: id, text: streamed && isFiller(text) ? "" : text))
-                case let .failure(.invalid(message)): self.dispatch(.transcriptionFailed(id: id, message: message))
+                case let .success(transcript):
+                    self.remember(answeredBy: transcript.endpoint)
+                    self.dispatch(.transcribed(id: id, text: streamed && isFiller(transcript.text) ? "" : transcript.text))
+                case let .failure(.invalid(message)):
+                    self.dispatch(.transcriptionFailed(id: id, message: message))
                 }
             }
         }
+    }
+
+    private func remember(answeredBy endpoint: String) {
+        guard endpoint != answeredBy else { return }
+        answeredBy = endpoint
+        AnsweredStore.save(endpoint)
+        serverLine.title = serverTitle
+    }
+
+    private var serverTitle: String {
+        answeredBy.map { "Whisper server: \(serverLabel($0)) answered last" } ?? "Whisper server: none has answered yet"
     }
 
     private func show(_ message: String) {
@@ -224,7 +244,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
 
     private func broadcast() {
-        broadcaster.publish(["state": stateName, "pinned_to": pin.target?.label ?? ""])
+        broadcaster.publish(["state": stateName, "pinned_to": pin.target?.label ?? "", "server": answeredBy.map(serverLabel) ?? ""])
     }
 
     private func refreshIcon() {
@@ -242,7 +262,7 @@ final class AppController: NSObject, NSMenuDelegate {
             settings: settings,
             onSave: { [weak self] in self?.save($0) },
             onCapturing: { [weak self] in self?.capturingHotkey = $0 },
-            onTest: { await Transcriber.test(settings: $0) }
+            onTest: { await Whisper.test(settings: $0) }
         )
         let window = settingsWindow ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "SthDictate"

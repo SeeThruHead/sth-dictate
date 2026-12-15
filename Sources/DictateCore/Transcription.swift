@@ -1,15 +1,15 @@
 import Foundation
 
 public struct DictateSettings: Codable, Equatable, Sendable {
-    public let endpoint: String
+    public let endpoints: [String]
     public let model: String
     public let hotkey: Hotkey
     public let hotkeyLabel: String
     public let microphone: String?
     public let channel: Int?
 
-    public init(endpoint: String, model: String, hotkey: Hotkey, hotkeyLabel: String, microphone: String? = nil, channel: Int? = nil) {
-        self.endpoint = endpoint
+    public init(endpoints: [String], model: String, hotkey: Hotkey, hotkeyLabel: String, microphone: String? = nil, channel: Int? = nil) {
+        self.endpoints = endpoints
         self.model = model
         self.hotkey = hotkey
         self.hotkeyLabel = hotkeyLabel
@@ -17,18 +17,40 @@ public struct DictateSettings: Codable, Equatable, Sendable {
         self.channel = channel
     }
 
-    public static let initial = DictateSettings(endpoint: "http://192.168.0.149:8000/v1", model: "", hotkey: .rightCommand, hotkeyLabel: "Right ⌘")
+    private enum CodingKeys: String, CodingKey {
+        case endpoints, model, hotkey, hotkeyLabel, microphone, channel
+    }
 
-    public func with(endpoint: String? = nil, model: String? = nil, hotkey: Hotkey? = nil, hotkeyLabel: String? = nil) -> DictateSettings {
-        DictateSettings(endpoint: endpoint ?? self.endpoint, model: model ?? self.model, hotkey: hotkey ?? self.hotkey, hotkeyLabel: hotkeyLabel ?? self.hotkeyLabel, microphone: microphone, channel: channel)
+    private enum OlderKeys: String, CodingKey {
+        case endpoint
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let older = try decoder.container(keyedBy: OlderKeys.self)
+        endpoints = endpointsKeeping(
+            listed: try fields.decodeIfPresent([String].self, forKey: .endpoints) ?? [],
+            single: try older.decodeIfPresent(String.self, forKey: .endpoint)
+        )
+        model = try fields.decode(String.self, forKey: .model)
+        hotkey = try fields.decode(Hotkey.self, forKey: .hotkey)
+        hotkeyLabel = try fields.decode(String.self, forKey: .hotkeyLabel)
+        microphone = try fields.decodeIfPresent(String.self, forKey: .microphone)
+        channel = try fields.decodeIfPresent(Int.self, forKey: .channel)
+    }
+
+    public static let initial = DictateSettings(endpoints: [sthdevWhisper], model: "", hotkey: .rightCommand, hotkeyLabel: "Right ⌘")
+
+    public func with(endpoints: [String]? = nil, model: String? = nil, hotkey: Hotkey? = nil, hotkeyLabel: String? = nil) -> DictateSettings {
+        DictateSettings(endpoints: endpoints ?? self.endpoints, model: model ?? self.model, hotkey: hotkey ?? self.hotkey, hotkeyLabel: hotkeyLabel ?? self.hotkeyLabel, microphone: microphone, channel: channel)
     }
 
     public func with(microphone: String?) -> DictateSettings {
-        DictateSettings(endpoint: endpoint, model: model, hotkey: hotkey, hotkeyLabel: hotkeyLabel, microphone: microphone, channel: nil)
+        DictateSettings(endpoints: endpoints, model: model, hotkey: hotkey, hotkeyLabel: hotkeyLabel, microphone: microphone, channel: nil)
     }
 
     public func with(channel: Int?) -> DictateSettings {
-        DictateSettings(endpoint: endpoint, model: model, hotkey: hotkey, hotkeyLabel: hotkeyLabel, microphone: microphone, channel: channel)
+        DictateSettings(endpoints: endpoints, model: model, hotkey: hotkey, hotkeyLabel: hotkeyLabel, microphone: microphone, channel: channel)
     }
 }
 

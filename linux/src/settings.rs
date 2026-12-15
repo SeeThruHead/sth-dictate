@@ -4,10 +4,12 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+const STHDEV_WHISPER: &str = "http://192.168.0.149:8000/v1";
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "SettingsFile")]
 pub struct Settings {
-    pub endpoint: String,
+    pub endpoints: Vec<String>,
     pub model: Option<String>,
     pub hotkey: u16,
     pub hotkey_label: String,
@@ -19,10 +21,26 @@ pub struct Settings {
     pub voice_level: f64,
 }
 
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SettingsFile {
+    endpoints: Vec<String>,
+    endpoint: Option<String>,
+    model: Option<String>,
+    hotkey: u16,
+    hotkey_label: String,
+    microphone: Option<String>,
+    sounds: Option<PathBuf>,
+    delivery: Delivery,
+    paste_keys: BTreeMap<String, String>,
+    pause_seconds: f64,
+    voice_level: f64,
+}
+
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            endpoint: "http://192.168.0.149:8000/v1".into(),
+            endpoints: vec![STHDEV_WHISPER.into()],
             model: None,
             hotkey: KEY_F18,
             hotkey_label: "Right ⌘".into(),
@@ -34,6 +52,51 @@ impl Default for Settings {
             voice_level: 150.0,
         }
     }
+}
+
+impl Default for SettingsFile {
+    fn default() -> SettingsFile {
+        let settings = Settings::default();
+        SettingsFile {
+            endpoints: vec![],
+            endpoint: None,
+            model: settings.model,
+            hotkey: settings.hotkey,
+            hotkey_label: settings.hotkey_label,
+            microphone: settings.microphone,
+            sounds: settings.sounds,
+            delivery: settings.delivery,
+            paste_keys: settings.paste_keys,
+            pause_seconds: settings.pause_seconds,
+            voice_level: settings.voice_level,
+        }
+    }
+}
+
+impl From<SettingsFile> for Settings {
+    fn from(file: SettingsFile) -> Settings {
+        Settings {
+            endpoints: endpoints_with_the_single_one(file.endpoints, file.endpoint),
+            model: file.model,
+            hotkey: file.hotkey,
+            hotkey_label: file.hotkey_label,
+            microphone: file.microphone,
+            sounds: file.sounds,
+            delivery: file.delivery,
+            paste_keys: file.paste_keys,
+            pause_seconds: file.pause_seconds,
+            voice_level: file.voice_level,
+        }
+    }
+}
+
+fn endpoints_with_the_single_one(listed: Vec<String>, single: Option<String>) -> Vec<String> {
+    let missing = single.filter(|endpoint| !listed.contains(endpoint));
+    let merged: Vec<String> = listed.into_iter().chain(missing).collect();
+    if merged.is_empty() {
+        return Settings::default().endpoints;
+    }
+    merged
 }
 
 impl Settings {
@@ -66,16 +129,38 @@ impl Settings {
 mod tests {
     use super::*;
 
+    fn parsed(text: &str) -> Settings {
+        Settings::parse(text, Path::new("s.json")).unwrap()
+    }
+
     #[test]
     fn missing_fields_take_the_defaults() {
-        let settings = Settings::parse(r#"{"model":"turbo"}"#, Path::new("s.json")).unwrap();
-        assert_eq!(settings, Settings { model: Some("turbo".into()), ..Settings::default() });
+        assert_eq!(parsed(r#"{"model":"turbo"}"#), Settings { model: Some("turbo".into()), ..Settings::default() });
+    }
+
+    #[test]
+    fn endpoints_are_tried_in_the_order_written() {
+        assert_eq!(parsed(r#"{"endpoints":["http://a/v1","http://b/v1"]}"#).endpoints, ["http://a/v1", "http://b/v1"]);
+    }
+
+    #[test]
+    fn a_single_endpoint_from_an_older_file_is_kept() {
+        assert_eq!(parsed(r#"{"endpoint":"http://old/v1"}"#).endpoints, ["http://old/v1"]);
+        assert_eq!(
+            parsed(r#"{"endpoint":"http://old/v1","endpoints":["http://a/v1"]}"#).endpoints,
+            ["http://a/v1", "http://old/v1"]
+        );
+        assert_eq!(parsed(r#"{"endpoint":"http://a/v1","endpoints":["http://a/v1"]}"#).endpoints, ["http://a/v1"]);
+    }
+
+    #[test]
+    fn an_empty_list_means_the_default_server() {
+        assert_eq!(parsed(r#"{"endpoints":[]}"#).endpoints, [STHDEV_WHISPER]);
     }
 
     #[test]
     fn delivery_can_be_set_to_typing() {
-        let settings = Settings::parse(r#"{"delivery":"type"}"#, Path::new("s.json")).unwrap();
-        assert_eq!(settings.delivery, Delivery::Type);
+        assert_eq!(parsed(r#"{"delivery":"type"}"#).delivery, Delivery::Type);
         assert_eq!(Settings::default().delivery, Delivery::Paste);
     }
 

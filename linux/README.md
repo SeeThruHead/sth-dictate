@@ -4,18 +4,18 @@ The Linux version of SthDictate: a small Rust service for dictation against your
 
 - Tap the hotkey to start and tap again to stop, or hold it and let go. A sound plays on start and stop.
 - Double tap to stream: it keeps listening, and every pause sends what you said, then presses Enter. Double tap again to stop. A pause is `pause_seconds` of quiet (1 s by default); speech is anything louder than `voice_level` (150 on the 16-bit scale) and three times the room's own noise, which it keeps learning. Whisper's "Thank you." heard in silence is dropped.
-- The recording goes to any OpenAI-compatible `/v1/audio/transcriptions` endpoint. The text arrives at your cursor as one paragraph, pasted or typed, as the `delivery` setting says. Pasting copies with `wl-copy`, then presses the app's paste keys on a virtual kernel keyboard (`/dev/uinput`), so they take the same path as your own keyboard and work in Wine games too. Quiet recordings are raised before sending, and recordings under 0.3 s are not sent.
+- The recording goes to any OpenAI-compatible `/v1/audio/transcriptions` endpoint. `endpoints` lists them in order: each is tried in turn, and one that can't be reached within 2 s, or answers with a server error (5xx), passes to the next. The one that answered last is tried first (kept in `~/.local/state/sth-dictate/answered-by`), and the tray menu and the state's `server` field show which one it was. An older `endpoint` setting still works and is added to the end of the list. The text arrives at your cursor as one paragraph, pasted or typed, as the `delivery` setting says. Pasting copies with `wl-copy`, then presses the app's paste keys on a virtual kernel keyboard (`/dev/uinput`), so they take the same path as your own keyboard and work in Wine games too. Quiet recordings are raised before sending, and recordings under 0.3 s are not sent.
 - Several recordings can be transcribing at once; they paste in the order you spoke them.
 - The service reads the hotkey straight from the kernel's input devices, so it needs no compositor binding and keeps working in fullscreen games. It rescans every 2 s, so a keyboard (or Toshy's virtual keyboard) that appears later is picked up.
 - Pin an app and dictation goes into it, then Enter, while you stay in another one (a game). Pin from the tray: the service shows a tray icon whose menu lists the open windows to pin to, Herdr, and Unpin, with the current state on top. `sth-dictate pin` pins the window in front from a script. A Herdr window (Herdr in kitty, or the Herdr app) gets the text in its focused pane through Herdr itself (`herdr agent prompt` or `send-text`, `hc send` for the app), so no window focus is touched. Any other app gets the clipboard and its paste keys plus Return through Hyprland's `send_shortcut` aimed at that window: Hyprland hands that window the keyboard for those two keys and gives it straight back, without switching windows. An X11 window is never typed into while another X11 app (a Wine game) is in front, since Hyprland would send the keys to the game. `pin on` with nothing pinned yet means Herdr: the focused pane of whichever Herdr window was used last. The pin is kept in `~/.local/state/sth-dictate/pin.json` across restarts.
-- State goes out on a Unix socket (`$XDG_RUNTIME_DIR/sth-dictate.sock`) as one JSON line per change: `{"state":"idle|recording|transcribing|streaming|unavailable","message":"...","pinned":false,"pinned_to":""}`. A client may write `pin on`, `pin off`, `pin toggle` or `pin to <target json>` to it, or `press` and `release`, which act exactly like the hotkey going down and coming up (for a controller daemon that wants hold-to-talk without faking keys). `sth-dictate watch` prints it and reconnects when the service restarts; the Omarchy bar module runs that.
+- State goes out on a Unix socket (`$XDG_RUNTIME_DIR/sth-dictate.sock`) as one JSON line per change: `{"state":"idle|recording|transcribing|streaming|unavailable","message":"...","pinned":false,"pinned_to":"","server":"192.168.0.149:8000"}`. A client may write `pin on`, `pin off`, `pin toggle` or `pin to <target json>` to it, or `press` and `release`, which act exactly like the hotkey going down and coming up (for a controller daemon that wants hold-to-talk without faking keys). `sth-dictate watch` prints it and reconnects when the service restarts; the Omarchy bar module runs that.
 
 ## Commands
 
     sth-dictate serve     run the service (the systemd user unit does this)
     sth-dictate watch     print the state as it changes
     sth-dictate status    print the state once
-    sth-dictate test      send a second of silence to the endpoint and say how long it took
+    sth-dictate test      send a second of silence to each endpoint and say how each one answered
     sth-dictate pin       pin the window in front: dictation goes into it, then Enter
     sth-dictate pin herdr pin Herdr: the focused pane of the Herdr used last
     sth-dictate pin off   stop pinning
@@ -28,7 +28,7 @@ The Linux version of SthDictate: a small Rust service for dictation against your
 `~/.config/sth-dictate/settings.json`, every field optional:
 
     {
-      "endpoint": "http://192.168.0.149:8000/v1",
+      "endpoints": ["http://192.168.0.149:8000/v1", "http://whisper-backup:8000/v1"],
       "model": "turbo",
       "hotkey": 188,
       "hotkey_label": "Right ⌘",

@@ -1,3 +1,4 @@
+mod answered;
 mod broadcast;
 mod daemon;
 mod desktop;
@@ -25,7 +26,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use transcription::{Transcriber, Whisper};
+use transcription::{Attempt, Whisper};
 
 const RECONNECT: Duration = Duration::from_secs(1);
 const ANSWER: Duration = Duration::from_millis(500);
@@ -38,7 +39,7 @@ usage:
   sth-dictate serve     listen for the hotkey, record, transcribe and paste (run by the systemd user service)
   sth-dictate watch     print the state as one JSON line per change, reconnecting when the service restarts
   sth-dictate status    print the current state once
-  sth-dictate test      send a second of silence to the endpoint and say how long it took
+  sth-dictate test      send a second of silence to each endpoint and say how each one answered
   sth-dictate pin       pin the window in front: dictation goes into it, then Enter, while you stay elsewhere
   sth-dictate pin herdr pin Herdr: the focused pane of the Herdr you used last
   sth-dictate pin off   stop pinning; dictation pastes at the cursor again
@@ -47,7 +48,7 @@ usage:
   sth-dictate release   the hotkey coming up
   sth-dictate --version
 
-settings: ~/.config/sth-dictate/settings.json (endpoint, model, hotkey, hotkey_label, microphone, sounds, delivery,
+settings: ~/.config/sth-dictate/settings.json (endpoints, model, hotkey, hotkey_label, microphone, sounds, delivery,
 paste_keys, pause_seconds, voice_level)";
 
 fn home() -> PathBuf {
@@ -55,7 +56,7 @@ fn home() -> PathBuf {
 }
 
 fn whisper(settings: &Settings) -> Whisper {
-    Whisper { endpoint: settings.endpoint.clone(), model: settings.model.clone() }
+    Whisper { endpoints: settings.endpoints.clone(), model: settings.model.clone() }
 }
 
 fn serve(settings: Settings) -> Result<(), String> {
@@ -69,6 +70,8 @@ fn serve(settings: Settings) -> Result<(), String> {
         });
     let pin_file = pin::file(&home());
     let pinned = pin::load(&pin_file);
+    let answered_file = answered::file(&home());
+    let answered_before = answered::load(&answered_file);
     let microphone = || recorder::PipeWire { target: settings.microphone.clone() };
     let ports = Ports {
         hotkey: settings.hotkey,
@@ -86,9 +89,10 @@ fn serve(settings: Settings) -> Result<(), String> {
         }),
         publish: Box::new(Publishers(std::iter::once(Box::new(socket) as Box<dyn Publish>).chain(tray).collect())),
         remember_pin: Box::new(move |pin| pin::save(&pin_file, pin)),
+        remember_answered_by: Box::new(move |endpoint| answered::save(&answered_file, endpoint)),
         inbox: sender,
     };
-    inbox.iter().fold(Daemon::starting(pinned), |daemon, input| daemon.handle(input, &ports));
+    inbox.iter().fold(Daemon::starting(pinned, answered_before), |daemon, input| daemon.handle(input, &ports));
     Ok(())
 }
 
@@ -135,6 +139,7 @@ fn stopped() -> String {
         message: "sth-dictate is not running".into(),
         pinned: false,
         pinned_to: String::new(),
+        server: String::new(),
         target: None,
     })
 }
@@ -204,9 +209,23 @@ fn status() -> Result<(), String> {
 }
 
 fn test(settings: &Settings) -> Result<(), String> {
+    let whisper = whisper(settings);
+    let silence = wav::wav(&wav::silence(1.0));
+    let answers: Vec<(String, bool)> =
+        settings.endpoints.iter().map(|endpoint| test_one(&whisper, endpoint, &silence)).collect();
+    answers.iter().try_for_each(|(line, _)| print_now(&format!("{line}\n")))?;
+    answers.iter().any(|(_, answered)| *answered).then_some(()).ok_or_else(|| "No Whisper endpoint answered".into())
+}
+
+fn test_one(whisper: &Whisper, endpoint: &str, silence: &[u8]) -> (String, bool) {
     let started = Instant::now();
-    whisper(settings).transcribe(&wav::wav(&wav::silence(1.0)))?;
-    print_now(&format!("Endpoint OK, answered in {} ms\n", started.elapsed().as_millis()))
+    let server = transcription::server_label(endpoint);
+    match whisper.attempt(endpoint, silence) {
+        Attempt::Answered(_) => (format!("{server}: OK, answered in {} ms", started.elapsed().as_millis()), true),
+        Attempt::Unreachable(why) | Attempt::ServerError(why) | Attempt::Rejected(why) => {
+            (format!("{server}: {why}"), false)
+        }
+    }
 }
 
 fn main() -> ExitCode {

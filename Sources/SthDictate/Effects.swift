@@ -1,33 +1,15 @@
 import Cocoa
 import DictateCore
 
-enum Transcriber {
-    static func transcribe(_ audio: Data, settings: DictateSettings) async -> Result<String, EndpointError> {
-        switch transcriptionURL(settings.endpoint) {
-        case let .failure(error):
-            return .failure(error)
-        case let .success(url):
-            let form = multipart(boundary: "sthdictate-\(UUID().uuidString)", audio: audio, model: settings.model)
-            var request = URLRequest(url: url, timeoutInterval: 60)
-            request.httpMethod = "POST"
-            request.setValue(form.contentType, forHTTPHeaderField: "Content-Type")
-            do {
-                let (body, response) = try await URLSession.shared.upload(for: request, from: form.body)
-                return transcriptText(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: body)
-            } catch {
-                return .failure(.invalid("Could not reach \(url.host ?? "the server"): \(error.localizedDescription)"))
-            }
-        }
+enum AnsweredStore {
+    private static let key = "answeredBy"
+
+    static func load() -> String? {
+        UserDefaults.standard.string(forKey: key)
     }
 
-    static func test(settings: DictateSettings) async -> String {
-        let started = Date()
-        let result = await transcribe(wav(silence(seconds: 1)), settings: settings)
-        let ms = Int(Date().timeIntervalSince(started) * 1000)
-        switch result {
-        case .success: return "Endpoint OK, answered in \(ms) ms"
-        case let .failure(.invalid(message)): return message
-        }
+    static func save(_ endpoint: String) {
+        UserDefaults.standard.set(endpoint, forKey: key)
     }
 }
 

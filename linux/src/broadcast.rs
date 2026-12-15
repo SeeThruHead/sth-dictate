@@ -22,6 +22,7 @@ pub struct Status {
     pub message: String,
     pub pinned: bool,
     pub pinned_to: String,
+    pub server: String,
     #[serde(skip)]
     pub target: Option<Target>,
 }
@@ -185,11 +186,12 @@ mod tests {
             message: "Listening…".into(),
             pinned: true,
             pinned_to: "Slack".into(),
+            server: "192.168.0.149:8000".into(),
             target: Some(Target::Herdr),
         };
         assert_eq!(
             line(&status),
-            "{\"state\":\"streaming\",\"message\":\"Listening…\",\"pinned\":true,\"pinned_to\":\"Slack\"}\n"
+            "{\"state\":\"streaming\",\"message\":\"Listening…\",\"pinned\":true,\"pinned_to\":\"Slack\",\"server\":\"192.168.0.149:8000\"}\n"
         );
     }
 }

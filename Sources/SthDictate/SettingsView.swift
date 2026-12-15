@@ -8,7 +8,7 @@ struct SettingsView: View {
     let onCapturing: (Bool) -> Void
     let onTest: (DictateSettings) async -> String
 
-    @State private var endpoint = ""
+    @State private var endpoints: [EndpointRow] = []
     @State private var model = ""
     @State private var hotkey = Hotkey.rightCommand
     @State private var hotkeyLabel = ""
@@ -20,7 +20,29 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            TextField("Endpoint", text: $endpoint, prompt: Text("http://host:8000/v1"))
+            Section {
+                ForEach($endpoints) { $row in
+                    HStack {
+                        TextField("", text: $row.url, prompt: Text("http://host:8000/v1")).labelsHidden()
+                        Button { endpoints = moved(row.id, by: -1) } label: { Image(systemName: "chevron.up") }
+                            .disabled(endpoints.first?.id == row.id)
+                            .help("Try this one earlier")
+                        Button { endpoints = moved(row.id, by: 1) } label: { Image(systemName: "chevron.down") }
+                            .disabled(endpoints.last?.id == row.id)
+                            .help("Try this one later")
+                        Button { endpoints = endpoints.filter { $0.id != row.id } } label: { Image(systemName: "minus.circle") }
+                            .disabled(endpoints.count == 1)
+                            .help("Remove this server")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Button("Add server") { endpoints = endpoints + [EndpointRow(url: "")] }
+            } header: {
+                Text("Whisper servers")
+            } footer: {
+                Text("Tried top to bottom. A server that can't be reached in 2 s, or answers with a server error, passes to the next. The one that answered last is tried first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             TextField("Model", text: $model, prompt: Text("optional"))
             LabeledContent("Hotkey") {
                 Button(capturing ? "Press a key…" : hotkeyLabel) { capturing ? stopCapture() : startCapture() }
@@ -43,8 +65,8 @@ struct SettingsView: View {
             }
             LabeledContent("Test") {
                 HStack {
-                    Button(testing ? "Testing…" : "Test endpoint") { test() }.disabled(testing)
-                    Text(testResult).foregroundStyle(.secondary).lineLimit(2)
+                    Button(testing ? "Testing…" : "Test servers") { test() }.disabled(testing)
+                    Text(testResult).foregroundStyle(.secondary).lineLimit(nil)
                 }
             }
         }
@@ -54,14 +76,24 @@ struct SettingsView: View {
         .onAppear(perform: refreshPermissions)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in refreshPermissions() }
         .onDisappear(perform: stopCapture)
-        .onChange(of: endpoint) { save() }
+        .onChange(of: endpoints) { save() }
         .onChange(of: model) { save() }
     }
 
-    private var current: DictateSettings { settings.with(endpoint: endpoint, model: model, hotkey: hotkey, hotkeyLabel: hotkeyLabel) }
+    private var filledEndpoints: [String] {
+        endpoints.map { $0.url.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    private var endpointsToSave: [String] { filledEndpoints.isEmpty ? settings.endpoints : filledEndpoints }
+
+    private var current: DictateSettings { settings.with(endpoints: endpointsToSave, model: model, hotkey: hotkey, hotkeyLabel: hotkeyLabel) }
+
+    private func moved(_ id: UUID, by offset: Int) -> [EndpointRow] {
+        endpoints.firstIndex(where: { $0.id == id }).map { reordered(endpoints, moving: $0, by: offset) } ?? endpoints
+    }
 
     private func load() {
-        endpoint = settings.endpoint
+        endpoints = settings.endpoints.map { EndpointRow(url: $0) }
         model = settings.model
         hotkey = settings.hotkey
         hotkeyLabel = settings.hotkeyLabel
@@ -124,4 +156,9 @@ struct SettingsView: View {
             return nil
         }
     }
+}
+
+struct EndpointRow: Identifiable, Equatable {
+    let id = UUID()
+    var url: String
 }

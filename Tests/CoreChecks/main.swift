@@ -110,7 +110,58 @@ let header = wav([0, 1, -1])
 
 func close(_ a: [Float], _ b: [Float]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < 0.0001 } }
 
+func settingsSavedBefore(endpoint: String) -> DictateSettings? {
+    let current = (try? JSONEncoder().encode(DictateSettings.initial)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    let older = current.filter { $0.key != "endpoints" }.merging(["endpoint": endpoint]) { $1 }
+    return (try? JSONSerialization.data(withJSONObject: older)).flatMap { try? JSONDecoder().decode(DictateSettings.self, from: $0) }
+}
+
+let savedRoundTrip = (try? JSONEncoder().encode(DictateSettings.initial.with(endpoints: ["http://a/v1", "http://b/v1"]))).flatMap { try? JSONDecoder().decode(DictateSettings.self, from: $0) }
+
+let fakeAnswers: [String: Attempt] = ["http://a": .unreachable("refused"), "http://b": .serverError("Server answered 503"), "http://c": .answered("hi"), "http://r": .rejected("Server answered 400")]
+let throughFailures = await firstAnswer(["http://a", "http://b", "http://c"]) { fakeAnswers[$0] ?? .unreachable("?") }
+let stoppedAtRejection = await firstAnswer(["http://r", "http://c"]) { fakeAnswers[$0] ?? .unreachable("?") }
+let allDown = await firstAnswer(["http://a", "http://a"]) { fakeAnswers[$0] ?? .unreachable("?") }
+let noneSet = await firstAnswer([]) { fakeAnswers[$0] ?? .unreachable("?") }
+
+let speech = wav(silence(seconds: 1))
+let deadServer = "http://127.0.0.1:9/v1"
+let secondServer = await stubWhisper(.text(" hello from the second server "))
+let firstServer = await stubWhisper(.text("first"))
+let stuckServer = await stubWhisper(.nothing)
+let failingServer = await stubWhisper(.status(503))
+let rejectingServer = await stubWhisper(.status(400))
+
+func transcribed(_ endpoints: [String], answeredLast: String? = nil) async -> Result<Transcript, EndpointError> {
+    await Whisper.transcribe(speech, settings: DictateSettings.initial.with(endpoints: endpoints), answeredLast: answeredLast)
+}
+
+let pastDeadServer = await transcribed([deadServer, secondServer.endpoint])
+let stuckStarted = Date()
+let pastStuckServer = await transcribed([stuckServer.endpoint, secondServer.endpoint])
+let stuckCost = Date().timeIntervalSince(stuckStarted)
+let pastFailingServer = await transcribed([failingServer.endpoint, secondServer.endpoint])
+let rememberedFirst = await transcribed([firstServer.endpoint, secondServer.endpoint], answeredLast: secondServer.endpoint)
+let rejected = await transcribed([rejectingServer.endpoint, secondServer.endpoint])
+let testReport = await Whisper.test(settings: DictateSettings.initial.with(endpoints: [deadServer, secondServer.endpoint]))
+
 let checks: [Check] = [
+    check("end to end: a dead first server falls through to the second, which transcribes", pastDeadServer == .success(Transcript(text: "hello from the second server", endpoint: secondServer.endpoint))),
+    check("end to end: a server that never answers costs about 2 s", pastStuckServer == .success(Transcript(text: "hello from the second server", endpoint: secondServer.endpoint)) && stuckCost >= 1.5 && stuckCost < 4),
+    check("end to end: a server error falls through to the next server", (try? pastFailingServer.get().endpoint) == secondServer.endpoint),
+    check("end to end: the server that answered last is asked first", (try? rememberedFirst.get().text) == "hello from the second server"),
+    check("end to end: a rejected request stops at that server", (try? rejected.get()) == nil),
+    check("end to end: the test reports each server", testReport.split(separator: "\n").count == 2 && testReport.contains("OK, answered in")),
+    check("unreachable and failing servers fall through to the next", throughFailures == .success(Transcript(text: "hi", endpoint: "http://c"))),
+    check("a rejected request stops at that server", stoppedAtRejection == .failure(.invalid("r: Server answered 400"))),
+    check("when every server fails each reason is given", allDown == .failure(.invalid("a: refused; a: refused")) && noneSet == .failure(.invalid("No Whisper endpoint is set"))),
+    check("only a server error falls back among answers", attemptFromAnswer(status: 200, body: Data(#"{"text":" hi "}"#.utf8)) == .answered("hi") && attemptFromAnswer(status: 502, body: Data("x".utf8)) == .serverError("Server answered 502: x") && attemptFromAnswer(status: 422, body: Data("x".utf8)) == .rejected("Server answered 422: x")),
+    check("the endpoint that answered last is tried first", endpointOrder(["a", "b", "c"], answeredLast: "c") == ["c", "a", "b"] && endpointOrder(["a", "b"], answeredLast: nil) == ["a", "b"] && endpointOrder(["a", "b"], answeredLast: "gone") == ["a", "b"]),
+    check("a server reads as its host and port", serverLabel("http://192.168.0.149:8000/v1") == "192.168.0.149:8000" && serverLabel(" https://whisper.sthloc.vip/v1/ ") == "whisper.sthloc.vip"),
+    check("a single endpoint saved by an older version is kept", settingsSavedBefore(endpoint: "http://old:8000/v1")?.endpoints == ["http://old:8000/v1"]),
+    check("an endpoint list survives saving", savedRoundTrip?.endpoints == ["http://a/v1", "http://b/v1"]),
+    check("a single endpoint joins the list once, at the end", endpointsKeeping(listed: ["a"], single: "b") == ["a", "b"] && endpointsKeeping(listed: ["a"], single: "a") == ["a"] && endpointsKeeping(listed: [], single: nil) == [sthdevWhisper]),
+    check("servers move up and down the list", reordered(["a", "b", "c"], moving: 2, by: -1) == ["a", "c", "b"] && reordered(["a", "b", "c"], moving: 0, by: 1) == ["b", "a", "c"] && reordered(["a", "b"], moving: 0, by: -1) == ["a", "b"] && reordered(["a", "b"], moving: 5, by: 1) == ["a", "b"]),
     check("right ⌘ press and release", signals([down, up], hotkey: rightCmd) == [.pressed, .released]),
     check("left ⌘ is not right ⌘", signals([.flagsChanged(keyCode: 55, flags: ModifierFlag.command | 0x08), .flagsChanged(keyCode: 55, flags: 0)], hotkey: rightCmd).isEmpty),
     check("right ⌘ used in a shortcut is an interruption", signals([down, .keyDown(keyCode: 8, flags: ModifierFlag.command | 0x10, isRepeat: false), up], hotkey: rightCmd) == [.pressed, .interrupted]),

@@ -39,6 +39,13 @@ fn is_pinned(target: &Option<Target>, window: &Window) -> bool {
     matches!(target, Some(Target::Window { address, .. }) if *address == window.address)
 }
 
+fn answered_by(server: &str) -> String {
+    if server.is_empty() {
+        return "Whisper server: none has answered yet".into();
+    }
+    format!("Whisper server: {server} answered last")
+}
+
 fn icon(state: &Phase) -> &'static str {
     match state {
         Phase::Recording => "media-record",
@@ -58,7 +65,7 @@ impl Tray {
             Some(target) => format!("Pinned to {}: dictation goes there, then Enter", target.label()),
             None => "Not pinned: dictation pastes at the cursor".into(),
         };
-        [self.status.message.clone(), pinned]
+        [self.status.message.clone(), pinned, answered_by(&self.status.server)]
             .into_iter()
             .map(|label| StandardItem { label, enabled: false, ..Default::default() }.into())
             .collect()
@@ -141,6 +148,7 @@ pub fn show(inbox: Sender<Input>) -> Result<TrayIcon, String> {
         message: "Starting".into(),
         pinned: false,
         pinned_to: String::new(),
+        server: String::new(),
         target: None,
     };
     let handle = Tray { status, windows: pinnable(windows::all()), inbox }
